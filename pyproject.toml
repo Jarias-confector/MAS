@@ -1,0 +1,36 @@
+[project]
+name = "mas-dev"
+version = "0.1.0"
+description = "Minimalist Multi-Agent System for app development using Claude and Gemini"
+requires-python = ">=3.11"
+dependencies = [
+    "anthropic>=0.49.0",
+    "fastapi>=0.115.0",
+    "google-genai>=1.10.0",
+    "python-dotenv>=1.0.1",
+    "rich>=13.9.4",
+    "uvicorn>=0.34.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.0",
+    "pytest>=8.3.0",
+]
+
+[project.scripts]
+mas = "mas.cli:main"
+mas-ui = "mas.web.server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mas"]
+
+[tool.uv]
+package = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

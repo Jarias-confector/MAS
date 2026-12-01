@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MAS AI Harness · Equipo de Software</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --panel: #121722;
+      --panel-2: #181f2e;
+      --border: #252f44;
+      --text: #e6edf7;
+      --muted: #8b9bb4;
+      --accent: #38bdf8;
+      --claude: #c084fc;
+      --gemini: #38bdf8;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --err: #f87171;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 13px;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 14px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .brand {
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      color: var(--accent);
+      margin-right: 6px;
+    }
+    .pill {
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+    }
+    .pill.idle { color: var(--muted); }
+    .pill.running { color: var(--accent); border-color: var(--accent); }
+    .pill.awaiting_approval { color: var(--warn); border-color: var(--warn); }
+    .ws-box {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex: 1;
+      min-width: 240px;
+    }
+    input[type="text"], textarea, select {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-family: inherit;
+      font-size: 12px;
+      outline: none;
+    }
+    input[type="text"]:focus, textarea:focus { border-color: var(--accent); }
+    .ws-box input { flex: 1; font-family: var(--mono); }
+    button {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: #0284c7; border-color: #0284c7; color: #fff; }
+    button.primary:hover { background: #0369a1; }
+    button.ok { background: #059669; border-color: #059669; color: #fff; }
+    button.warn { background: #b45309; border-color: #b45309; color: #fff; }
+    button.err { background: #b91c1c; border-color: #b91c1c; color: #fff; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .toggle {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      color: var(--muted);
+      cursor: pointer;
+    }
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 310px 1fr 340px;
+      gap: 10px;
+      padding: 10px;
+      min-height: 0;
+    }
+    .col {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-height: 0;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .card-header {
+      padding: 8px 11px;
+      border-bottom: 1px solid var(--border);
+      font-weight: 600;
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: rgba(255,255,255,0.015);
+    }
+    .card-body {
+      padding: 10px;
+      overflow-y: auto;
+      flex: 1;
+      min-height: 0;
+    }
+    .roles {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      margin-bottom: 8px;
+    }
+    .role-chip {
+      padding: 4px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .role-chip.active { background: var(--panel-2); color: #fff; border-color: var(--accent); }
+    .role-chip.claude { border-left: 3px solid var(--claude); }
+    .role-chip.gemini { border-left: 3px solid var(--gemini); }
+    .composer textarea {
+      width: 100%;
+      min-height: 82px;
+      resize: vertical;
+      margin-bottom: 8px;
+    }
+    .row { display: flex; gap: 6px; align-items: center; }
+    .stream {
+      font-family: var(--mono);
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .ev {
+      padding: 6px 8px;
+      border-radius: 6px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .ev.phase { border-left: 3px solid var(--accent); color: var(--accent); font-weight: 600; }
+    .ev.git { border-left: 3px solid var(--ok); color: var(--ok); }
+    .ev.tool_call { border-left: 3px solid var(--warn); color: #fde68a; }
+    .ev.error { border-left: 3px solid var(--err); color: var(--err); }
+    .ev.summary { border-left: 3px solid var(--claude); color: var(--text); }
+    .ev .ts { color: var(--muted); margin-right: 6px; }
+    .hitl-box {
+      border: 1px solid var(--warn);
+      background: #1c180f;
+      border-radius: 8px;
+      padding: 10px;
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 48%;
+      overflow-y: auto;
+    }
+    .hitl-box.visible { display: flex; }
+    .hitl-plan {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      white-space: pre-wrap;
+      max-height: 180px;
+      overflow-y: auto;
+    }
+    .ticket {
+      padding: 7px 9px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--bg);
+      margin-bottom: 6px;
+    }
+    .ticket-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 3px;
+      font-weight: 600;
+    }
+    .tag {
+      font-size: 10px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: var(--panel-2);
+      color: var(--muted);
+    }
+    .tag.done { color: var(--ok); }
+    .tag.in_progress { color: var(--accent); }
+    .tag.failed { color: var(--err); }
+    .tabs { display: flex; gap: 4px; }
+    .tab-btn {
+      padding: 3px 8px;
+      font-size: 11px;
+      background: transparent;
+      border: 1px solid transparent;
+    }
+    .tab-btn.active { border-color: var(--accent); background: var(--panel-2); color: #fff; }
+    .file-item {
+      padding: 4px 6px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      border-radius: 4px;
+      cursor: pointer;
+      color: var(--muted);
+    }
+    .file-item:hover { background: var(--panel-2); color: var(--text); }
+    pre.code-view {
+      margin: 8px 0 0;
+      padding: 8px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-family: var(--mono);
+      font-size: 11px;
+      overflow: auto;
+      max-height: 300px;
+      white-space: pre;
+    }
+    .muted { color: var(--muted); font-size: 11.5px; }
+    table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+    th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); }
+    @media (max-width: 1100px) {
+      main { grid-template-columns: 1fr; overflow-y: auto; }
+      body { overflow: auto; height: auto; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <span class="brand">MAS AI HARNESS</span>
+    <span id="status-pill" class="pill idle">IDLE</span>
+    <div class="ws-box">
+      <input id="ws-input" type="text" placeholder="Ruta workspace" />
+      <button id="ws-apply">Aplicar</button>
+    </div>
+    <select id="mode-select" title="Modo de proveedor">
+      <option value="claude-only">Solo Claude CLI (Plan Pro/Max)</option>
+      <option value="hybrid">Híbrido (Claude CLI + Gemini API)</option>
+      <option value="cli">CLI ambos</option>
+      <option value="api">API ambos</option>
+    </select>
+    <span id="models-badge" class="pill">Claude / Gemini</span>
+    <label class="toggle"><input id="gemini-only-toggle" type="checkbox" /> Solo Gemini</label>
+    <label class="toggle"><input id="git-toggle" type="checkbox" /> Git</label>
+    <label class="toggle"><input id="auto-toggle" type="checkbox" /> Auto-HITL</label>
+  </header>
+
+  <main>
+    <!-- LEFT: Team & Command + Memory & Git -->
+    <section class="col">
+      <div class="card">
+        <div class="card-header">
+          <span>Equipo y Comando</span>
+          <span id="selected-role-label" class="tag">pipeline</span>
+        </div>
+        <div class="card-body composer">
+          <div id="roles-container" class="roles"></div>
+          <textarea id="task-input" placeholder="Describe la app o tarea... (Ctrl+Enter para ejecutar)"></textarea>
+          <div class="row">
+            <button id="run-btn" class="primary" style="flex:1">Ejecutar</button>
+            <button id="clear-stream-btn">Limpiar</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="flex:1">
+        <div class="card-header">
+          <span>Memoria (.mas/) &amp; Decisiones</span>
+        </div>
+        <div class="card-body">
+          <div class="row" style="margin-bottom:8px">
+            <input id="decision-input" type="text" placeholder="Nueva decisión arquitectónica..." style="flex:1" />
+            <button id="decision-btn">+</button>
+          </div>
+          <div id="decisions-list" class="muted"></div>
+        </div>
+      </div>
+
+      <div class="card" style="max-height:190px">
+        <div class="card-header">
+          <span>Git</span>
+          <span id="git-branch" class="tag">-</span>
+        </div>
+        <div class="card-body">
+          <pre id="git-diff" class="code-view" style="margin:0; max-height:125px">(sin cambios)</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- CENTER: HITL Gate + Live Stream -->
+    <section class="col">
+      <div id="hitl-box" class="hitl-box">
+        <div class="row" style="justify-content:space-between">
+          <strong style="color:var(--warn)">PAUSA HITL · Aprobar Plan del Equipo</strong>
+          <span class="muted">Revisa tickets y arquitectura antes de escribir código</span>
+        </div>
+        <div id="hitl-tickets"></div>
+        <div id="hitl-plan" class="hitl-plan"></div>
+        <div class="row">
+          <input id="hitl-feedback" type="text" placeholder="Feedback opcional para ajustar el plan..." style="flex:1" />
+        </div>
+        <div class="row">
+          <button id="hitl-approve" class="ok">Aprobar y construir</button>
+          <button id="hitl-revise" class="warn">Ajustar plan</button>
+          <button id="hitl-cancel" class="err">Cancelar</button>
+        </div>
+      </div>
+
+      <div class="card" style="flex:1">
+        <div class="card-header">
+          <span>Actividad en Vivo (SSE)</span>
+          <span id="active-task-label" class="muted"></span>
+        </div>
+        <div id="stream-body" class="card-body stream"></div>
+      </div>
+    </section>
+
+    <!-- RIGHT: Backlog / Files / Tokens -->
+    <section class="col">
+      <div class="card" style="flex:1">
+        <div class="card-header">
+          <div class="tabs">
+            <button class="tab-btn active" data-tab="backlog">Backlog</button>
+            <button class="tab-btn" data-tab="files">Archivos</button>
+            <button class="tab-btn" data-tab="tokens">Tokens</button>
+          </div>
+          <button id="refresh-btn" style="padding:2px 7px;font-size:11px">↻</button>
+        </div>
+        <div class="card-body">
+          <div id="tab-backlog"></div>
+          <div id="tab-files" style="display:none">
+            <div id="files-list"></div>
+            <pre id="file-preview" class="code-view" style="display:none"></pre>
+          </div>
+          <div id="tab-tokens" style="display:none">
+            <table>
+              <thead><tr><th>Agente</th><th>Input</th><th>Output</th></tr></thead>
+              <tbody id="tokens-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const state = { selectedRole: "pipeline", data: null };
+    const $ = (id) => document.getElementById(id);
+
+    async function api(url, opts = {}) {
+      const res = await fetch(url, {
+        headers: { "Content-Type": "application/json" },
+        ...opts,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      return data;
+    }
+
+    function escapeHtml(s) {
+      return String(s ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+    }
+
+    function appendEvent(ev) {
+      const body = $("stream-body");
+      const div = document.createElement("div");
+      const t = ev.type;
+      const p = ev.payload || {};
+      let cls = "ev";
+      let text = "";
+
+      if (t === "phase") {
+        cls += " phase";
+        text = `══ ${p.detail || p.phase}`;
+      } else if (t === "git") {
+        cls += " git";
+        text = `⎇ git: ${p.detail}`;
+      } else if (t === "agent_start") {
+        text = `▶ ${p.agent} (${p.provider}:${p.model})`;
+      } else if (t === "tool_call") {
+        cls += " tool_call";
+        const args = Object.entries(p.args || {}).map(([k, v]) => `${k}=${String(v).slice(0, 50)}`).join(", ");
+        text = `⚙ [${p.agent}] ${p.tool}(${args})`;
+      } else if (t === "tool_result") {
+        if (!p.is_error) return;
+        cls += " error";
+        text = `✗ [${p.agent}] ${p.tool} devolvió error`;
+      } else if (t === "agent_done") {
+        const u = p.usage || {};
+        text = `✓ ${p.agent} (${p.steps} pasos | in=${u.input_tokens || 0} out=${u.output_tokens || 0})`;
+      } else if (t === "hitl_required") {
+        cls += " phase";
+        text = "⏸ Esperando aprobación humana del plan...";
+      } else if (t === "hitl_resolved") {
+        text = `▶ Decisión humana: ${p.action}${p.feedback ? " — " + p.feedback : ""}`;
+      } else if (t === "single_complete") {
+        cls += " summary";
+        text = `[${p.agent} · ${p.model}]\n${p.output || ""}`;
+      } else if (t === "run_complete") {
+        cls += " summary";
+        const badge = p.cancelled ? "CANCELLED" : (p.approved ? "APPROVED" : "MAX ITERATIONS");
+        text = `══ RESULTADO [${badge}] · branch=${p.git_branch || "-"} commit=${p.git_commit || "-"}\n\n${p.review || p.implementation || ""}`;
+      } else if (t === "error") {
+        cls += " error";
+        text = `ERROR: ${p.message}`;
+      } else {
+        return;
+      }
+
+      div.className = cls;
+      div.innerHTML = `<span class="ts">${escapeHtml(ev.ts || "")}</span>${escapeHtml(text)}`;
+      body.appendChild(div);
+      body.scrollTop = body.scrollHeight;
+    }
+
+    function renderRoles(team) {
+      const container = $("roles-container");
+      const items = [{ name: "pipeline", provider: "both" }, ...(team || [])];
+      container.innerHTML = "";
+      items.forEach((item) => {
+        const el = document.createElement("button");
+        el.type = "button";
+        el.className = `role-chip ${item.provider.startsWith("claude") ? "claude" : item.provider.startsWith("gemini") ? "gemini" : ""} ${state.selectedRole === item.name ? "active" : ""}`;
+        el.textContent = item.name === "pipeline" ? "Pipeline completo" : `@${item.name}`;
+        el.onclick = () => {
+          state.selectedRole = item.name;
+          $("selected-role-label").textContent = item.name;
+          renderRoles(team);
+        };
+        container.appendChild(el);
+      });
+    }
+
+    function renderBacklog(tickets, targetId = "tab-backlog") {
+      const box = $(targetId);
+      if (!tickets || !tickets.length) {
+        box.innerHTML = '<div class="muted">(sin tickets en backlog)</div>';
+        return;
+      }
+      box.innerHTML = tickets.map((t) => `
+        <div class="ticket">
+          <div class="ticket-top">
+            <span>${escapeHtml(t.id)} · ${escapeHtml(t.title)}</span>
+            <span class="tag ${escapeHtml(t.status)}">${escapeHtml(t.status)}</span>
+          </div>
+          <div class="muted">owner: <b>${escapeHtml(t.owner)}</b> · deps: ${(t.depends_on || []).join(", ") || "-"}</div>
+          ${t.files && t.files.length ? `<div class="muted" style="font-family:var(--mono)">${escapeHtml(t.files.join(", "))}</div>` : ""}
+        </div>
+      `).join("");
+    }
+
+    function renderState(d) {
+      state.data = d;
+      const pill = $("status-pill");
+      pill.className = `pill ${d.status}`;
+      pill.textContent = d.status.toUpperCase();
+
+      $("ws-input").value = d.workspace || "";
+      $("mode-select").value = d.provider_mode || "cli";
+      const claudeList = (d.claude_roles || []).join(",") || "off";
+      $("models-badge").textContent = `${(d.provider_mode || "cli").toUpperCase()} · Claude(${claudeList}): ${d.claude_model} | Gemini: ${d.gemini_model}`;
+      $("gemini-only-toggle").checked = (d.claude_roles || []).length === 0;
+      $("git-toggle").checked = !!d.enable_git;
+      $("auto-toggle").checked = !!d.auto_approve;
+      $("active-task-label").textContent = d.active_task || "";
+      $("run-btn").disabled = d.status !== "idle";
+
+      renderRoles(d.team);
+      renderBacklog(d.backlog);
+
+      const decs = d.decisions || [];
+      $("decisions-list").innerHTML = decs.length
+        ? decs.slice().reverse().map((x) => `<div style="margin-bottom:5px">• ${escapeHtml(x.text)}</div>`).join("")
+        : "(sin decisiones guardadas)";
+
+      $("git-branch").textContent = d.git?.branch || "sin git";
+      $("git-diff").textContent = d.git?.diff || "(working tree limpio)";
+
+      const files = d.files || [];
+      $("files-list").innerHTML = files.length
+        ? files.map((f) => `<div class="file-item" data-path="${escapeHtml(f)}">${escapeHtml(f)}</div>`).join("")
+        : '<div class="muted">(workspace vacío)</div>';
+
+      document.querySelectorAll(".file-item").forEach((el) => {
+        el.onclick = async () => {
+          try {
+            const res = await api(`/api/file?path=${encodeURIComponent(el.dataset.path)}`);
+            const pre = $("file-preview");
+            pre.style.display = "block";
+            pre.textContent = res.content;
+          } catch (e) {
+            alert(e.message);
+          }
+        };
+      });
+
+      const usage = d.last_summary?.usage || {};
+      const rows = Object.entries(usage).filter(([, u]) => u.input_tokens || u.output_tokens);
+      $("tokens-tbody").innerHTML = rows.length
+        ? rows.map(([ag, u]) => `<tr><td>${escapeHtml(ag)}</td><td>${u.input_tokens}</td><td>${u.output_tokens}</td></tr>`).join("")
+        : '<tr><td colspan="3" class="muted">(sin uso registrado)</td></tr>';
+
+      const hitl = $("hitl-box");
+      if (d.status === "awaiting_approval" && d.pending_approval) {
+        hitl.classList.add("visible");
+        renderBacklog(d.pending_approval.tickets || [], "hitl-tickets");
+        $("hitl-plan").textContent = d.pending_approval.plan || "";
+      } else {
+        hitl.classList.remove("visible");
+      }
+    }
+
+    async function refreshState(loadHistory = false) {
+      const d = await api("/api/state");
+      renderState(d);
+      if (loadHistory) {
+        $("stream-body").innerHTML = "";
+        (d.events || []).forEach(appendEvent);
+      }
+    }
+
+    async function applyConfig(patch) {
+      try {
+        const d = await api("/api/config", { method: "POST", body: JSON.stringify(patch) });
+        renderState(d);
+      } catch (e) {
+        alert(e.message);
+        refreshState();
+      }
+    }
+
+    $("ws-apply").onclick = () => applyConfig({ workspace: $("ws-input").value });
+    $("mode-select").onchange = (e) => applyConfig({ provider_mode: e.target.value });
+    $("gemini-only-toggle").onchange = (e) => applyConfig({ claude_roles: e.target.checked ? "none" : "backend,coder" });
+    $("git-toggle").onchange = (e) => applyConfig({ enable_git: e.target.checked });
+    $("auto-toggle").onchange = (e) => applyConfig({ auto_approve: e.target.checked });
+    $("refresh-btn").onclick = () => refreshState();
+    $("clear-stream-btn").onclick = () => { $("stream-body").innerHTML = ""; };
+
+    async function submitRun() {
+      const task = $("task-input").value.trim();
+      if (!task) return;
+      try {
+        const role = state.selectedRole === "pipeline" ? null : state.selectedRole;
+        await api("/api/run", { method: "POST", body: JSON.stringify({ task, role }) });
+        $("task-input").value = "";
+        refreshState();
+      } catch (e) {
+        alert(e.message);
+      }
+    }
+    $("run-btn").onclick = submitRun;
+    $("task-input").addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") submitRun();
+    });
+
+    $("decision-btn").onclick = async () => {
+      const text = $("decision-input").value.trim();
+      if (!text) return;
+      try {
+        const d = await api("/api/decisions", { method: "POST", body: JSON.stringify({ text }) });
+        $("decision-input").value = "";
+        renderState(d);
+      } catch (e) {
+        alert(e.message);
+      }
+    };
+
+    async function sendApproval(action) {
+      try {
+        const feedback = $("hitl-feedback").value.trim();
+        await api("/api/approve", { method: "POST", body: JSON.stringify({ action, feedback }) });
+        $("hitl-feedback").value = "";
+        refreshState();
+      } catch (e) {
+        alert(e.message);
+      }
+    }
+    $("hitl-approve").onclick = () => sendApproval("approve");
+    $("hitl-revise").onclick = () => sendApproval("revise");
+    $("hitl-cancel").onclick = () => sendApproval("cancel");
+
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.onclick = () => {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        const tab = btn.dataset.tab;
+        ["backlog", "files", "tokens"].forEach((t) => {
+          $(`tab-${t}`).style.display = t === tab ? "block" : "none";
+        });
+      };
+    });
+
+    const es = new EventSource("/api/events");
+    es.onmessage = (msg) => {
+      try {
+        const ev = JSON.parse(msg.data);
+        appendEvent(ev);
+        if (["hitl_required", "hitl_resolved", "run_complete", "single_complete", "state_updated", "phase"].includes(ev.type)) {
+          refreshState();
+        }
+      } catch {}
+    };
+
+    refreshState(true);
+  </script>
+</body>
+</html>
