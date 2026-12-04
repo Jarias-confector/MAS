@@ -1,0 +1,16 @@
+---
+description: MAS AI Harness multi-agent workflow, 13 role contracts, and deterministic validation gates. Use when building/evolving features or auditing with the MAS team.
+alwaysApply: false
+---
+
+Follow `AGENTS.md` and the single source of truth in `.agents/skills/mas-harness/`:
+- Lifecycle & guardrails: `.agents/skills/mas-harness/SKILL.md`
+- Role briefs: `.agents/skills/mas-harness/references/roles.md`
+- Output contracts: `.agents/skills/mas-harness/examples/contracts.md`
+
+Mandatory deterministic gates (must exit `0` before proceeding):
+1. `python .agents/skills/mas-harness/scripts/check_preflight.py`
+2. `python .agents/skills/mas-harness/scripts/validate_tickets.py <tickets.json>`
+3. `python .agents/skills/mas-harness/scripts/check_scope.py --check-secrets`
+
+Zero-trust rule: never report pass/done without `command -> exit code -> summary`. Never touch `.env`/`.mas/` or `git push` without user approval.

@@ -72,22 +72,35 @@ Modo 1 comando (sin pausa humana):
 uv run mas -w ../tu_proyecto -y "Crea endpoint de salud con test"
 ```
 
-### 3. Directo en Claude Code (sin Python)
-Copia `.claude/agents/`, `CLAUDE.md` y `.agents/skills/mas-harness/` a cualquier repo y abre `claude` — tendrás los **13 subagentes** y los scripts de validación listos.
+### 3. Instalar en cualquier proyecto y cualquier IA (1 comando)
+Incluye adaptadores universales: `AGENTS.md` (Codex, Cursor, OpenCode, Windsurf, Gemini CLI), `.claude/agents/` + `CLAUDE.md` (Claude Code), `.agents/` (Antigravity Swarm), `.cursor/rules/` (Cursor) y `.github/copilot-instructions.md` (GitHub Copilot).
 
-### 4. Antigravity Swarm (Claude + Gemini en paralelo)
-Copia `.agents/skills/mas-harness/` a `~/.gemini/config/skills/mas-harness/` (y opcionalmente `.agents/hooks.json`) para usar el Swarm nativo de Antigravity en cualquier proyecto.
+```powershell
+python .agents/skills/mas-harness/scripts/install_mas.py ../tu_proyecto
+# o solo adaptadores específicos:
+python .agents/skills/mas-harness/scripts/install_mas.py ../tu_proyecto --adapters agents,cursor,claude
+```
 
 ---
 
-## Modo Híbrido (Opcional: Claude + Gemini)
+## Modo Universal (Cualquier IA en Python CLI/Web UI)
 
-Si además quieres repartir cuota con Gemini, edita `.env`:
+Configura `.env` con `MAS_DEFAULT_PROVIDER` (global) o `MAS_ROLE_PROVIDERS` (por rol). Proveedores soportados: `claude`, `gemini`, `openai` (cualquier API OpenAI-compatible), `codex-cli`, `custom-cli`.
+
 ```env
-MAS_CLAUDE_MODE=cli
-MAS_GEMINI_MODE=api
-MAS_CLAUDE_ROLES=backend,coder
-GEMINI_API_KEY=<tu_key_ai_studio>
+# Ejemplo 1: OpenAI / OpenRouter / DeepSeek / Groq / Mistral
+MAS_DEFAULT_PROVIDER=openai
+OPENAI_BASE_URL=https://openrouter.ai/api/v1
+OPENAI_API_KEY=<tu_key>
+OPENAI_MODEL=anthropic/claude-sonnet-4
+
+# Ejemplo 2: Ollama local ($0, sin API key)
+MAS_DEFAULT_PROVIDER=openai
+OPENAI_BASE_URL=http://localhost:11434/v1
+OPENAI_MODEL=qwen2.5-coder
+
+# Ejemplo 3: Mezclar IAs por rol (incluyendo Codex CLI u otro CLI)
+MAS_ROLE_PROVIDERS=pm:gemini,architect:openai,backend:codex-cli,reviewer:claude
 ```
 
 ## Tests

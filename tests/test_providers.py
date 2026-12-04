@@ -1,9 +1,14 @@
 from pathlib import Path
 
+import pytest
+
+from mas.config import Settings, parse_role_providers
 from mas.llm.base import FallbackProvider, LLMProvider
 from mas.llm.claude import ClaudeProvider
-from mas.llm.cli_providers import ClaudeCLIProvider, GeminiCLIProvider
+from mas.llm.cli_providers import ClaudeCLIProvider, CodexCLIProvider, GeminiCLIProvider, GenericCLIProvider
 from mas.llm.gemini import GeminiProvider
+from mas.llm.openai_compat import OpenAICompatibleProvider, is_local_endpoint
+from mas.orchestrator import Orchestrator
 from mas.types import LLMResponse, Message, ToolCall, ToolResult, Usage
 
 
@@ -101,5 +106,152 @@ def test_cli_providers_strip_api_keys_and_parse_json(tmp_path: Path, monkeypatch
     )
     assert g_text == "OK gemini"
     assert g_usage.input_tokens == 20 and g_usage.output_tokens == 7
+
+
+def test_openai_compatible_provider_conversion_parsing_and_local_ollama() -> None:
+    # Remote endpoint requires API key
+    with pytest.raises(ValueError):
+        OpenAICompatibleProvider(api_key="", base_url="https://api.openai.com/v1", model="gpt-4o-mini")
+
+    # Local endpoint (Ollama / LM Studio) works without API key
+    ollama = OpenAICompatibleProvider(api_key="", base_url="http://localhost:11434/v1", model="qwen2.5-coder")
+    assert is_local_endpoint(ollama.base_url) is True
+    assert ollama.endpoint == "http://localhost:11434/v1/chat/completions"
+
+    msgs = [
+        Message(role="user", text="Crea api.py"),
+        Message(
+            role="assistant",
+            text="Escribiendo",
+            tool_calls=[ToolCall(id="call_1", name="write_file", arguments={"path": "api.py", "content": "x=1"})],
+        ),
+        Message(
+            role="tool",
+            tool_results=[ToolResult(tool_call_id="call_1", name="write_file", content="OK", is_error=False)],
+        ),
+    ]
+    oa_msgs = OpenAICompatibleProvider._to_openai_messages("Eres Coder", msgs)
+    assert oa_msgs[0] == {"role": "system", "content": "Eres Coder"}
+    assert oa_msgs[2]["tool_calls"][0]["function"]["name"] == "write_file"
+    assert oa_msgs[3] == {"role": "tool", "tool_call_id": "call_1", "content": "OK"}
+
+    oa_tools = OpenAICompatibleProvider._to_openai_tools(
+        [{"name": "list_files", "description": "Lista", "parameters": {"type": "object", "properties": {}}}]
+    )
+    assert oa_tools[0]["type"] == "function"
+    assert oa_tools[0]["function"]["name"] == "list_files"
+
+    parsed = OpenAICompatibleProvider._parse_response(
+        {
+            "choices": [
+                {
+                    "message": {
+                        "content": "Listo",
+                        "tool_calls": [
+                            {"id": "c9", "type": "function", "function": {"name": "read_file", "arguments": '{"path":"a.py"}'}}
+                        ],
+                    }
+                }
+            ],
+            "usage": {"prompt_tokens": 33, "completion_tokens": 11},
+        }
+    )
+    assert parsed.text == "Listo"
+    assert len(parsed.tool_calls) == 1
+    assert parsed.tool_calls[0].arguments == {"path": "a.py"}
+    assert parsed.usage.input_tokens == 33 and parsed.usage.output_tokens == 11
+
+
+def test_codex_and_generic_cli_builders(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("mas.llm.cli_providers._resolve_binary", lambda name: f"/bin/{name}")
+
+    codex = CodexCLIProvider(workspace=tmp_path, model="o4-mini")
+    ro_cmd = codex._build_command("read_only")
+    rw_cmd = codex._build_command("full")
+    assert "--sandbox" in ro_cmd and "read-only" in ro_cmd
+    assert "workspace-write" in rw_cmd and "-m" in rw_cmd and "o4-mini" in rw_cmd
+
+    g_stdin = GenericCLIProvider(command_template="opencode run --model {model}", workspace=tmp_path, model="deepseek")
+    cmd1, stdin1 = g_stdin._build_command("sys", "hola")
+    assert cmd1 == ["/bin/opencode", "run", "--model", "deepseek"]
+    assert stdin1 == "hola"
+
+    g_arg = GenericCLIProvider(command_template="myai --prompt {prompt}", workspace=tmp_path)
+    cmd2, stdin2 = g_arg._build_command("sys", "hola")
+    assert cmd2 == ["/bin/myai", "--prompt", "hola"]
+    assert stdin2 is None
+
+
+def test_universal_role_provider_routing_and_local_validation(tmp_path: Path) -> None:
+    rp = parse_role_providers("pm:openai,architect:openai,backend:codex-cli,reviewer:custom-cli,bad:nope")
+    assert rp == {"pm": "openai", "architect": "openai", "backend": "codex-cli", "reviewer": "custom-cli"}
+
+    ollama_settings = Settings(
+        anthropic_api_key="",
+        gemini_api_key="",
+        claude_model="",
+        gemini_model="",
+        workspace=tmp_path,
+        openai_api_key="",
+        openai_base_url="http://localhost:11434/v1",
+        openai_model="qwen2.5-coder",
+        default_provider="openai",
+        enable_git=False,
+    )
+    assert ollama_settings.provider_mode == "openai"
+    assert ollama_settings.validate_keys() == []
+
+    class StubProvider(LLMProvider):
+        def __init__(self, name: str) -> None:
+            self.name = name
+            self.model = f"{name}-m"
+
+        def generate(self, **kwargs):
+            return LLMResponse(text="OK")
+
+    p_openai = StubProvider("openai")
+    p_codex = StubProvider("codex-cli")
+    settings = Settings(
+        anthropic_api_key="",
+        gemini_api_key="",
+        claude_model="",
+        gemini_model="",
+        workspace=tmp_path,
+        default_provider="openai",
+        role_providers={"backend": "codex-cli"},
+        enable_git=False,
+    )
+    orch = Orchestrator(
+        settings=settings,
+        extra_providers={"openai": p_openai, "codex-cli": p_codex},
+    )
+    assert orch.team["pm"].provider is p_openai
+    assert orch.team["backend"].provider is p_codex
+    assert orch.team["reviewer"].provider is p_openai
+
+
+def test_install_mas_script_copies_universal_adapters(tmp_path: Path) -> None:
+    import importlib.util
+
+    script = Path(__file__).resolve().parents[1] / ".agents" / "skills" / "mas-harness" / "scripts" / "install_mas.py"
+    spec = importlib.util.spec_from_file_location("install_mas", script)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    target = tmp_path / "other_project"
+    target.mkdir()
+    actions = mod.install(target, set(mod.VALID_ADAPTERS), force=False)
+    assert actions
+    assert (target / "AGENTS.md").is_file()
+    assert (target / "CLAUDE.md").is_file()
+    assert (target / ".claude" / "agents" / "security-reviewer.md").is_file()
+    assert (target / ".cursor" / "rules" / "mas-harness.mdc").is_file()
+    assert (target / ".github" / "copilot-instructions.md").is_file()
+    assert (target / ".agents" / "skills" / "mas-harness" / "SKILL.md").is_file()
+    assert (target / ".agents" / "skills" / "mas-harness" / "scripts" / "validate_tickets.py").is_file()
+    gi = (target / ".gitignore").read_text(encoding="utf-8")
+    assert ".mas/" in gi and ".env" in gi
+
 
 

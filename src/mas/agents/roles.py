@@ -68,14 +68,28 @@ def create_team(
     max_steps: int,
     max_tokens: int = 2048,
     claude_roles: set[str] | None = None,
+    providers: dict[str, LLMProvider] | None = None,
+    role_providers: dict[str, str] | None = None,
 ) -> dict[str, Agent]:
     routed_to_claude = claude_roles if claude_roles is not None else {"coder"}
+    provider_map: dict[str, LLMProvider] = dict(providers or {})
+    if claude_provider is not None and "claude" not in provider_map:
+        provider_map["claude"] = claude_provider
+    if gemini_provider is not None and "gemini" not in provider_map:
+        provider_map["gemini"] = gemini_provider
+
+    fallback_any = claude_provider or gemini_provider or next(iter(provider_map.values()), None)
+
     team: dict[str, Agent] = {}
     for role, (prompt, tool_names, temp) in ROLE_SPECS.items():
-        use_claude = claude_provider is not None and role in routed_to_claude
-        provider = claude_provider if use_claude else gemini_provider
+        provider: LLMProvider | None = None
+        if role_providers and role in role_providers:
+            provider = provider_map.get(role_providers[role])
         if provider is None:
-            provider = claude_provider
+            use_claude = claude_provider is not None and role in routed_to_claude
+            provider = claude_provider if use_claude else gemini_provider
+        if provider is None:
+            provider = fallback_any
         if provider is None:
             raise ValueError(f"Sin proveedor configurado para el rol '{role}'.")
         team[role] = Agent(

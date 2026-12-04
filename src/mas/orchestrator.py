@@ -12,8 +12,9 @@ from mas.config import Settings
 from mas.git_ops import GitManager
 from mas.llm.base import FallbackProvider, LLMProvider
 from mas.llm.claude import ClaudeProvider
-from mas.llm.cli_providers import ClaudeCLIProvider, GeminiCLIProvider
+from mas.llm.cli_providers import ClaudeCLIProvider, CodexCLIProvider, GeminiCLIProvider, GenericCLIProvider
 from mas.llm.gemini import GeminiProvider
+from mas.llm.openai_compat import OpenAICompatibleProvider
 from mas.memory import ProjectMemory
 from mas.tools.workspace import WorkspaceTools
 from mas.types import AgentResult, RunSummary, Ticket, Usage
@@ -34,6 +35,7 @@ class Orchestrator:
         settings: Settings,
         claude_provider: LLMProvider | None = None,
         gemini_provider: LLMProvider | None = None,
+        extra_providers: dict[str, LLMProvider] | None = None,
     ) -> None:
         self.settings = settings
         self.workspace_tools = WorkspaceTools(
@@ -45,9 +47,16 @@ class Orchestrator:
         self.memory = ProjectMemory(settings.workspace)
         self.git = GitManager(settings.workspace)
 
-        want_gemini = settings.needs_gemini or (settings.claude_fallback_to_gemini and settings.gemini_configured)
+        required = settings.required_providers()
+        injected = dict(extra_providers or {})
+
+        want_gemini = ("gemini" in required) or (
+            "claude" in required and settings.claude_fallback_to_gemini and settings.gemini_configured
+        )
         if gemini_provider is not None:
             self.gemini: LLMProvider | None = gemini_provider
+        elif "gemini" in injected:
+            self.gemini = injected["gemini"]
         elif want_gemini and settings.gemini_mode == "cli":
             self.gemini = GeminiCLIProvider(
                 workspace=settings.workspace,
@@ -61,7 +70,9 @@ class Orchestrator:
 
         if claude_provider is not None:
             resolved_claude: LLMProvider | None = claude_provider
-        elif not settings.claude_roles:
+        elif "claude" in injected:
+            resolved_claude = injected["claude"]
+        elif "claude" not in required:
             resolved_claude = None
         elif settings.claude_mode == "cli":
             raw_cli: LLMProvider = ClaudeCLIProvider(
@@ -86,6 +97,35 @@ class Orchestrator:
 
         self.claude = resolved_claude
 
+        self.providers: dict[str, LLMProvider] = dict(injected)
+        if self.claude is not None:
+            self.providers["claude"] = self.claude
+        if self.gemini is not None:
+            self.providers["gemini"] = self.gemini
+
+        if "openai" in required and "openai" not in self.providers and settings.openai_configured:
+            self.providers["openai"] = OpenAICompatibleProvider(
+                api_key=settings.openai_api_key,
+                model=settings.openai_model,
+                base_url=settings.openai_base_url,
+                timeout=settings.cli_timeout,
+            )
+
+        if "codex-cli" in required and "codex-cli" not in self.providers:
+            self.providers["codex-cli"] = CodexCLIProvider(
+                workspace=settings.workspace,
+                model=settings.codex_cli_model,
+                timeout=settings.cli_timeout,
+            )
+
+        if "custom-cli" in required and "custom-cli" not in self.providers and settings.custom_cli_cmd:
+            self.providers["custom-cli"] = GenericCLIProvider(
+                command_template=settings.custom_cli_cmd,
+                workspace=settings.workspace,
+                timeout=settings.cli_timeout,
+            )
+
+        use_explicit_routing = bool(settings.default_provider or settings.role_providers)
         self.team: dict[str, Agent] = create_team(
             claude_provider=self.claude,
             gemini_provider=self.gemini,
@@ -93,6 +133,8 @@ class Orchestrator:
             max_steps=settings.max_agent_steps,
             max_tokens=settings.max_tokens,
             claude_roles=settings.claude_roles,
+            providers=self.providers,
+            role_providers=settings.effective_role_providers() if use_explicit_routing else None,
         )
         self._lock = threading.Lock()
 

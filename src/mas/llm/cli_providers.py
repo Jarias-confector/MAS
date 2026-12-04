@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -266,3 +267,141 @@ class GeminiCLIProvider(LLMProvider):
 
         text, usage = self._parse_output(proc.stdout)
         return LLMResponse(text=text, tool_calls=[], usage=usage, raw=proc.stdout)
+
+
+class CodexCLIProvider(LLMProvider):
+    """Runs local OpenAI Codex CLI (`codex exec -`) inside the target workspace."""
+
+    name = "codex-cli"
+
+    def __init__(
+        self,
+        workspace: Path,
+        model: str = "",
+        timeout: int = 300,
+        binary: str = "codex",
+    ) -> None:
+        self.workspace = workspace.resolve()
+        self.workspace.mkdir(parents=True, exist_ok=True)
+        self.model = model.strip() or "default"
+        self.timeout = timeout
+        self._binary = binary
+
+    def _build_command(self, tool_mode: str) -> list[str]:
+        exe = _resolve_binary(self._binary)
+        sandbox = "read-only" if tool_mode in {"none", "read_only"} else "workspace-write"
+        cmd = [
+            exe,
+            "exec",
+            "-C",
+            str(self.workspace),
+            "--sandbox",
+            sandbox,
+            "--skip-git-repo-check",
+        ]
+        if self.model and self.model != "default":
+            cmd.extend(["-m", self.model])
+        cmd.append("-")
+        return cmd
+
+    def generate(
+        self,
+        *,
+        system: str,
+        messages: list[Message],
+        tools: list[dict[str, Any]] | None = None,
+        temperature: float = 0.2,
+        max_tokens: int = 2048,
+    ) -> LLMResponse:
+        tool_mode = _infer_tool_mode(tools)
+        cmd = self._build_command(tool_mode)
+        user_body = _format_messages(messages)
+        full_prompt = f"INSTRUCCIONES DEL ROL:\n{system}\n\nSOLICITUD:\n{user_body}"
+
+        proc = subprocess.run(
+            cmd,
+            input=full_prompt,
+            cwd=str(self.workspace),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=self.timeout,
+        )
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout or "").strip()
+            raise RuntimeError(f"Codex CLI error (exit {proc.returncode}): {err[:600]}")
+
+        return LLMResponse(text=proc.stdout.strip(), tool_calls=[], usage=Usage(), raw=proc.stdout)
+
+
+class GenericCLIProvider(LLMProvider):
+    """Runs any custom AI CLI via command template (e.g. `opencode run`, `ollama run qwen2.5-coder`).
+
+    Supports placeholders `{prompt}`, `{system}`, `{workspace}`, `{model}`.
+    If `{prompt}` is not present in the command template, the full prompt is piped via stdin.
+    """
+
+    name = "custom-cli"
+
+    def __init__(
+        self,
+        *,
+        command_template: str,
+        workspace: Path,
+        model: str = "custom",
+        timeout: int = 300,
+    ) -> None:
+        if not command_template.strip():
+            raise ValueError("command_template requerido para GenericCLIProvider.")
+        self.command_template = command_template.strip()
+        self.workspace = workspace.resolve()
+        self.workspace.mkdir(parents=True, exist_ok=True)
+        self.model = model.strip() or "custom"
+        self.timeout = timeout
+
+    def _build_command(self, system: str, prompt: str) -> tuple[list[str], str | None]:
+        uses_prompt_arg = "{prompt}" in self.command_template
+        tokens = shlex.split(self.command_template, posix=(os.name != "nt"))
+        rendered: list[str] = []
+        for tok in tokens:
+            val = (
+                tok.replace("{prompt}", prompt)
+                .replace("{system}", system)
+                .replace("{workspace}", str(self.workspace))
+                .replace("{model}", self.model)
+            )
+            rendered.append(val)
+        if rendered:
+            rendered[0] = _resolve_binary(rendered[0])
+        stdin_payload = None if uses_prompt_arg else prompt
+        return rendered, stdin_payload
+
+    def generate(
+        self,
+        *,
+        system: str,
+        messages: list[Message],
+        tools: list[dict[str, Any]] | None = None,
+        temperature: float = 0.2,
+        max_tokens: int = 2048,
+    ) -> LLMResponse:
+        user_body = _format_messages(messages)
+        full_prompt = f"INSTRUCCIONES DEL ROL:\n{system}\n\nSOLICITUD:\n{user_body}"
+        cmd, stdin_payload = self._build_command(system, full_prompt)
+
+        proc = subprocess.run(
+            cmd,
+            input=stdin_payload,
+            cwd=str(self.workspace),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=self.timeout,
+        )
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout or "").strip()
+            raise RuntimeError(f"Custom CLI error (exit {proc.returncode}): {err[:600]}")
+
+        return LLMResponse(text=proc.stdout.strip(), tool_calls=[], usage=Usage(), raw=proc.stdout)
