@@ -1,0 +1,32 @@
+{
+  "mas-protect-env": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python ./skills/mas-harness/scripts/safety_hook.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "mas-safety-cmd": {
+    "enabled": false,
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python ./skills/mas-harness/scripts/safety_hook.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
