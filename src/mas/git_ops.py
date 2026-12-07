@@ -34,9 +34,12 @@ class GitManager:
             self._run("init")
             gitignore = self.workspace / ".gitignore"
             existing = gitignore.read_text(encoding="utf-8") if gitignore.exists() else ""
-            if ".mas/" not in existing:
+            lines = existing.splitlines()
+            needed = (".mas/", ".env", "__pycache__/", ".venv/", "node_modules/")
+            missing = [entry for entry in needed if entry not in lines]
+            if missing:
                 sep = "\n" if existing and not existing.endswith("\n") else ""
-                gitignore.write_text(f"{existing}{sep}.mas/\n__pycache__/\n.venv/\nnode_modules/\n", encoding="utf-8")
+                gitignore.write_text(existing + sep + "".join(f"{e}\n" for e in missing), encoding="utf-8")
         # Ensure local identity exists so commits never fail in fresh repos.
         name = self._run("config", "--get", "user.name", check=False).stdout.strip()
         if not name:

@@ -77,8 +77,17 @@ def _render_summary(summary: RunSummary) -> None:
         console.print("[yellow]Ejecución cancelada por el usuario.[/yellow]")
         return
 
-    status_style = "green" if summary.approved else "yellow"
-    status_label = "APPROVED" if summary.approved else "MAX ITERATIONS REACHED"
+    if summary.escalated:
+        console.print(
+            Panel(
+                "\n".join(f"- {e}" for e in summary.gate_errors),
+                title="STOP & ESCALATE · gate determinista falló (sin commit)",
+                border_style="red",
+            )
+        )
+
+    status_style = "green" if summary.approved else ("red" if summary.escalated else "yellow")
+    status_label = "APPROVED" if summary.approved else ("ESCALATED" if summary.escalated else "MAX ITERATIONS REACHED")
 
     if summary.tickets:
         _render_tickets(summary.tickets, title="Tickets ejecutados")

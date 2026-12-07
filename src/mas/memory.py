@@ -83,6 +83,8 @@ class ProjectMemory:
                 "task": summary.task,
                 "approved": summary.approved,
                 "cancelled": summary.cancelled,
+                "escalated": summary.escalated,
+                "gate_errors": summary.gate_errors,
                 "iterations": summary.iterations,
                 "git_branch": summary.git_branch,
                 "git_commit": summary.git_commit,

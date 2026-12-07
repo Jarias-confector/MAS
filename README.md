@@ -38,7 +38,18 @@ Funciona **100% con tu plan de Claude Code (Pro/Max, $0 USD extra en APIs)** y e
   - `scripts/check_preflight.py` — verifica `.mas/` y `.env` en `.gitignore`, JSON de backlog y rama `mas/*`.
   - `scripts/validate_tickets.py` — valida esquema JSON, rutas prohibidas, ciclos DAG y cero solape de `files` por ola.
   - `scripts/check_scope.py` — bloquea cambios fuera de ownership y escanea secretos hardcodeados (`--check-secrets`).
-  - `scripts/safety_hook.py` + `.agents/hooks.json` — hook `PreToolUse` que bloquea ediciones a `.env` (`mas-protect-env` activo; `mas-safety-cmd` opt-in para `git push`/destructivos).
+  - `scripts/safety_hook.py` — hook `PreToolUse` que bloquea ediciones a `.env`, force-push, `reset --hard`, `clean -f` y borrar `.git`, y pide confirmación en `git push`.
+    - **Claude Code:** activo vía `.claude/settings.json` (`Bash|PowerShell|Edit|Write|MultiEdit|NotebookEdit`). Nunca auto-aprueba: solo niega o pide confirmación. `install_mas.py --adapters claude` lo fusiona en el `settings.json` del proyecto destino sin pisar tu configuración.
+    - **Antigravity:** `.agents/hooks.json` (`mas-protect-env` activo; `mas-safety-cmd` opt-in).
+
+### Gates en CLI / Web UI (`uv run mas`, `uv run mas-ui`)
+El orquestador Python ejecuta los mismos scripts (cargados desde `.agents/skills/mas-harness/scripts/`, incluidos en el wheel como `mas/_harness_scripts`):
+1. **`validate_tickets`** sobre el JSON del PM. Si falla, los errores vuelven al PM (máx. 3 intentos); si sigue fallando -> **ESCALATED**, sin escribir código.
+2. **`check_preflight --require-mas-branch`** tras crear la rama `mas/*` (`.env` y `.mas/` deben estar en `.gitignore`).
+3. **`check_scope --tickets --check-secrets` por ola:** solo pueden cambiar los `files` de los tickets de la ola (se ignoran artefactos como `__pycache__/`, `node_modules/`, `dist/`). Una violación detiene el run -> **ESCALATED**, sin commit.
+4. **`check_scope --check-secrets` final:** aunque el Reviewer diga `APPROVED`, si hay secretos o archivos prohibidos el hallazgo vuelve al `coder`; solo se commitea con todo en verde.
+
+`RunSummary.escalated` / `gate_errors` se muestran en la CLI, en la Web UI y en `.mas/runs/*.json`.
 
 ---
 

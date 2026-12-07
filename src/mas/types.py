@@ -109,4 +109,6 @@ class RunSummary:
     git_branch: str = ""
     git_commit: str = ""
     cancelled: bool = False
+    escalated: bool = False
+    gate_errors: list[str] = field(default_factory=list)
     usage_by_agent: dict[str, Usage] = field(default_factory=dict)

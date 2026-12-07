@@ -59,7 +59,8 @@ def main() -> int:
     info["is_git_repo"] = is_git_repo
 
     if is_git_repo:
-        branch = run_git(root, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+        # symbolic-ref also works on an unborn branch (fresh repo without commits).
+        branch = run_git(root, "symbolic-ref", "--short", "-q", "HEAD").stdout.strip() or "HEAD (detached)"
         info["branch"] = branch
 
         if args.require_mas_branch and not branch.startswith("mas/"):

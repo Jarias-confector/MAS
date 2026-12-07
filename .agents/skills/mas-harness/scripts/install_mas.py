@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 import sys
 from pathlib import Path
@@ -52,6 +53,33 @@ def ensure_gitignore(target: Path, actions: list[str]) -> None:
     actions.append(f"UPDATE .gitignore (+{', '.join(missing)})")
 
 
+HOOK_SCRIPT_MARKER = "mas-harness/scripts/safety_hook.py"
+
+
+def merge_claude_settings(src: Path, dst: Path, actions: list[str]) -> None:
+    """Add the MAS PreToolUse safety hook to .claude/settings.json without clobbering user settings."""
+    if not src.is_file():
+        return
+    ours = json.loads(src.read_text(encoding="utf-8"))
+    if not dst.exists():
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_text(json.dumps(ours, indent=2) + "\n", encoding="utf-8")
+        actions.append(f"COPY: {dst}")
+        return
+    try:
+        existing = json.loads(dst.read_text(encoding="utf-8") or "{}")
+    except json.JSONDecodeError:
+        actions.append(f"SKIP (invalid JSON, add MAS hook manually): {dst}")
+        return
+    pre = existing.setdefault("hooks", {}).setdefault("PreToolUse", [])
+    if HOOK_SCRIPT_MARKER in json.dumps(pre):
+        actions.append(f"SKIP (MAS hook already present): {dst}")
+        return
+    pre.extend(ours.get("hooks", {}).get("PreToolUse", []))
+    dst.write_text(json.dumps(existing, indent=2) + "\n", encoding="utf-8")
+    actions.append(f"UPDATE: {dst} (+MAS PreToolUse safety hook)")
+
+
 def install(target: Path, adapters: set[str], force: bool) -> list[str]:
     mas_root = find_mas_root()
     target = target.resolve()
@@ -77,6 +105,11 @@ def install(target: Path, adapters: set[str], force: bool) -> list[str]:
     if "claude" in adapters:
         copy_file(mas_root / "CLAUDE.md", target / "CLAUDE.md", force, actions)
         copy_tree(mas_root / ".claude" / "agents", target / ".claude" / "agents", force, actions)
+        merge_claude_settings(
+            mas_root / ".claude" / "settings.json",
+            target / ".claude" / "settings.json",
+            actions,
+        )
     if "cursor" in adapters:
         copy_tree(mas_root / ".cursor" / "rules", target / ".cursor" / "rules", force, actions)
     if "copilot" in adapters:
