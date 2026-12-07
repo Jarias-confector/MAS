@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Callable
 
 from mas.agents.base import Agent, EventCallback
+from mas import gates
 from mas.agents.roles import create_team
 from mas.config import Settings
 from mas.git_ops import GitManager
@@ -21,6 +22,8 @@ from mas.types import AgentResult, RunSummary, Ticket, Usage
 
 STATUS_APPROVED_RE = re.compile(r"^\s*STATUS:\s*APPROVED\s*$", re.IGNORECASE | re.MULTILINE)
 JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*(\[.*?\])\s*```", re.DOTALL | re.IGNORECASE)
+# PM gets this many attempts to emit tickets that pass validate_tickets.py.
+MAX_PM_ATTEMPTS = 3
 
 # Returns (approved, feedback_if_revising). (False, "") cancels the run.
 ApproveCallback = Callable[[str, list[Ticket]], tuple[bool, str]]
@@ -264,6 +267,73 @@ class Orchestrator:
             ticket.result = f"Error: {exc}"
             raise
 
+    @staticmethod
+    def _gate_event(safe_event: EventCallback | None, gate: str, errors: list[str]) -> None:
+        if safe_event is None:
+            return
+        if errors:
+            detail = f"GATE {gate}: FAIL\n" + "\n".join(f"  - {e}" for e in errors)
+        else:
+            detail = f"GATE {gate}: OK"
+        safe_event("phase", {"phase": "gate", "gate": gate, "ok": not errors, "detail": detail})
+
+    def _plan_tickets(
+        self,
+        base_prompt: str,
+        usage_by_agent: dict[str, Usage],
+        safe_event: EventCallback | None,
+    ) -> tuple[list[Ticket], list[str]]:
+        """Run the PM until its tickets pass validate_tickets.py (or attempts run out)."""
+        errors: list[str] = []
+        for attempt in range(1, MAX_PM_ATTEMPTS + 1):
+            prompt = base_prompt
+            if errors:
+                prompt += (
+                    f"\n\nTu JSON anterior (intento {attempt - 1}) falló el gate `validate_tickets.py`:\n"
+                    + "\n".join(f"- {e}" for e in errors)
+                    + "\nCorrígelo y responde SOLO con el bloque ```json```."
+                )
+            pm_res = self.team["pm"].run(prompt, on_event=safe_event)
+            usage_by_agent["pm"].add(pm_res.usage)
+            data = gates.extract_ticket_json(pm_res.output)
+            errors, _waves = gates.validate_tickets(data)
+            self._gate_event(safe_event, "validate_tickets", errors)
+            if not errors:
+                return [Ticket.from_dict(item) for item in data], []
+        return [], errors
+
+    def _escalate(
+        self,
+        *,
+        task: str,
+        plan: str,
+        implementation: str,
+        tickets: list[Ticket],
+        usage_by_agent: dict[str, Usage],
+        errors: list[str],
+        git_branch: str = "",
+        qa_report: str = "",
+        review: str = "",
+        iterations: int = 0,
+    ) -> RunSummary:
+        """STOP & ESCALATE: a deterministic gate failed, nothing is committed."""
+        summary = RunSummary(
+            task=task,
+            plan=plan,
+            implementation=implementation,
+            review=review,
+            approved=False,
+            iterations=iterations,
+            tickets=tickets,
+            qa_report=qa_report,
+            git_branch=git_branch,
+            escalated=True,
+            gate_errors=errors,
+            usage_by_agent=usage_by_agent,
+        )
+        self.memory.record_run(summary)
+        return summary
+
     def run_pipeline(
         self,
         task: str,
@@ -293,9 +363,16 @@ class Orchestrator:
             if plan_feedback:
                 pm_prompt += f"\n\nAjustes solicitados por el humano sobre el plan anterior:\n{plan_feedback}"
 
-            pm_res = self.team["pm"].run(pm_prompt, on_event=safe_event)
-            usage_by_agent["pm"].add(pm_res.usage)
-            tickets = self.parse_tickets(pm_res.output, fallback_task=task)
+            tickets, ticket_errors = self._plan_tickets(pm_prompt, usage_by_agent, safe_event)
+            if ticket_errors:
+                return self._escalate(
+                    task=task,
+                    plan="",
+                    implementation="",
+                    tickets=[],
+                    usage_by_agent=usage_by_agent,
+                    errors=[f"validate_tickets: {e}" for e in ticket_errors],
+                )
 
             if safe_event:
                 safe_event("phase", {"phase": "architect", "detail": "Architect (Gemini) diseñando arquitectura y contratos"})
@@ -348,10 +425,23 @@ class Orchestrator:
             git_branch = self.git.create_feature_branch(task)
             if git_branch and safe_event:
                 safe_event("git", {"action": "branch", "detail": f"Rama creada: {git_branch}"})
+            preflight_errors = gates.preflight(self.settings.workspace, require_mas_branch=bool(git_branch))
+            self._gate_event(safe_event, "check_preflight", preflight_errors)
+            if preflight_errors:
+                return self._escalate(
+                    task=task,
+                    plan=plan_text,
+                    implementation="",
+                    tickets=tickets,
+                    usage_by_agent=usage_by_agent,
+                    errors=[f"check_preflight: {e}" for e in preflight_errors],
+                    git_branch=git_branch,
+                )
 
         # 3. Parallel wave execution across specialized team
         waves = self.schedule_waves(tickets)
         impl_parts: list[str] = []
+        run_baseline = gates.snapshot(self.settings.workspace)
 
         for wave_idx, wave in enumerate(waves, start=1):
             labels = ", ".join(f"{t.id}:{t.owner}" for t in wave)
@@ -362,6 +452,7 @@ class Orchestrator:
                     {"phase": "wave", "detail": f"Ola {wave_idx}/{len(waves)} ({mode}): {labels}"},
                 )
 
+            wave_baseline = gates.snapshot(self.settings.workspace)
             if len(wave) == 1 or self.settings.max_parallel <= 1:
                 for ticket in wave:
                     t, res = self._execute_ticket(ticket, task, plan_text, memory_ctx, safe_event)
@@ -386,6 +477,22 @@ class Orchestrator:
 
             self.memory.save_backlog(tickets)
 
+            # Landing & scope gate (check_scope.py --tickets --ticket-id <wave> --check-secrets)
+            wave_changed = gates.changed_since(wave_baseline, gates.snapshot(self.settings.workspace))
+            allowed = {f for t in wave for f in t.files}
+            scope_errors = gates.check_changes(self.settings.workspace, wave_changed, allowed=allowed)
+            self._gate_event(safe_event, f"check_scope (ola {wave_idx})", scope_errors)
+            if scope_errors:
+                return self._escalate(
+                    task=task,
+                    plan=plan_text,
+                    implementation="\n\n".join(impl_parts),
+                    tickets=tickets,
+                    usage_by_agent=usage_by_agent,
+                    errors=[f"check_scope ola {wave_idx}: {e}" for e in scope_errors],
+                    git_branch=git_branch,
+                )
+
         impl_output = "\n\n".join(impl_parts)
 
         # QA phase (Claude writes & executes automated tests)
@@ -405,9 +512,11 @@ class Orchestrator:
         review_output = ""
         approved = False
         iterations = 0
+        final_gate_errors: list[str] = []
 
         for iteration in range(1, self.settings.max_review_loops + 1):
             iterations = iteration
+            final_gate_errors = []
             if safe_event:
                 safe_event(
                     "phase",
@@ -429,9 +538,20 @@ class Orchestrator:
             usage_by_agent["reviewer"].add(review_res.usage)
             review_output = review_res.output
 
+            fix_feedback = review_output
             if self.is_approved(review_output):
-                approved = True
-                break
+                # Final gate (check_scope.py --check-secrets) over everything this run touched.
+                run_changed = gates.changed_since(run_baseline, gates.snapshot(self.settings.workspace))
+                final_gate_errors = gates.check_changes(self.settings.workspace, run_changed)
+                self._gate_event(safe_event, "check_scope final", final_gate_errors)
+                if not final_gate_errors:
+                    approved = True
+                    break
+                fix_feedback = (
+                    "El Reviewer aprobó, pero el gate determinista `check_scope.py --check-secrets` FALLÓ:\n"
+                    + "\n".join(f"- {e}" for e in final_gate_errors)
+                    + "\nElimina secretos hardcodeados (usa variables de entorno) y revierte cambios a archivos prohibidos."
+                )
 
             if iteration < self.settings.max_review_loops:
                 if safe_event:
@@ -442,14 +562,28 @@ class Orchestrator:
                 fix_prompt = (
                     f"Requerimiento original:\n{task}\n\n"
                     f"Plan del Architect:\n{plan_text}\n\n"
-                    f"Feedback del Reviewer (iteración {iteration}):\n{review_output}\n\n"
+                    f"Feedback del Reviewer (iteración {iteration}):\n{fix_feedback}\n\n"
                     "Corrige todos los issues reportados y verifica que los tests pasen."
                 )
                 fix_res = self.team["coder"].run(fix_prompt, on_event=safe_event)
                 usage_by_agent["coder"].add(fix_res.usage)
                 impl_output += f"\n\n### Fix ronda {iteration} (coder)\n{fix_res.output}"
 
-        # Git commit on approval
+        if final_gate_errors and not approved:
+            return self._escalate(
+                task=task,
+                plan=plan_text,
+                implementation=impl_output,
+                tickets=tickets,
+                usage_by_agent=usage_by_agent,
+                errors=[f"check_scope final: {e}" for e in final_gate_errors],
+                git_branch=git_branch,
+                qa_report=qa_report,
+                review=review_output,
+                iterations=iterations,
+            )
+
+        # Git commit on approval (all gates green)
         git_commit = ""
         if self.settings.enable_git and approved:
             short_task = task.splitlines()[0][:60].strip()

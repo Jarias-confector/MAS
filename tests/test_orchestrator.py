@@ -246,7 +246,7 @@ def test_hitl_cancel_stops_before_writing(tmp_path: Path) -> None:
         "gemini",
         "gemini-test",
         {
-            "pm": [LLMResponse(text='[{"id":"T1","title":"X","owner":"coder","description":"X"}]')],
+            "pm": [LLMResponse(text='[{"id":"T1","title":"X","owner":"coder","depends_on":[],"files":["x.py"],"description":"X"}]')],
             "architect": [LLMResponse(text="Plan X")],
         },
     )
@@ -284,7 +284,7 @@ def test_claude_only_works_without_gemini_key(tmp_path: Path) -> None:
         "claude-cli",
         "default",
         {
-            "pm": [LLMResponse(text='[{"id":"T1","title":"Ping","owner":"coder","description":"Ping"}]')],
+            "pm": [LLMResponse(text='[{"id":"T1","title":"Ping","owner":"coder","depends_on":[],"files":["ping.py"],"description":"Ping"}]')],
             "architect": [LLMResponse(text="Plan simple")],
             "coder": [LLMResponse(text="Implementado")],
             "qa": [LLMResponse(text="Tests OK")],

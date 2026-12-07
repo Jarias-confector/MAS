@@ -451,8 +451,9 @@
         text = `[${p.agent} · ${p.model}]\n${p.output || ""}`;
       } else if (t === "run_complete") {
         cls += " summary";
-        const badge = p.cancelled ? "CANCELLED" : (p.approved ? "APPROVED" : "MAX ITERATIONS");
-        text = `══ RESULTADO [${badge}] · branch=${p.git_branch || "-"} commit=${p.git_commit || "-"}\n\n${p.review || p.implementation || ""}`;
+        const badge = p.cancelled ? "CANCELLED" : (p.escalated ? "ESCALATED · GATE FAIL" : (p.approved ? "APPROVED" : "MAX ITERATIONS"));
+        const gateErrs = (p.gate_errors || []).length ? `Gates fallidos:\n${p.gate_errors.map((e) => "  - " + e).join("\n")}\n\n` : "";
+        text = `══ RESULTADO [${badge}] · branch=${p.git_branch || "-"} commit=${p.git_commit || "-"}\n\n${gateErrs}${p.review || p.implementation || ""}`;
       } else if (t === "error") {
         cls += " error";
         text = `ERROR: ${p.message}`;

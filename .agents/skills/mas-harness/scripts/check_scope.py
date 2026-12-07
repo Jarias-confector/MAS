@@ -13,6 +13,7 @@ from pathlib import Path
 
 FORBIDDEN_PATHS = {".env"}
 FORBIDDEN_PREFIXES = (".mas/",)
+ENV_TEMPLATE_NAMES = {".env.example", ".env.sample", ".env.template"}
 
 SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("OpenAI/Anthropic key", re.compile(r"\bsk-(?:ant-)?[A-Za-z0-9_-]{20,}")),
@@ -25,6 +26,15 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 
 def norm_path(p: str) -> str:
     return posixpath.normpath(p.strip().replace("\\", "/"))
+
+
+def is_forbidden(path: str) -> bool:
+    """True for paths a MAS run must never create, modify or commit."""
+    p = norm_path(path)
+    base = posixpath.basename(p)
+    if base == ".env" or (base.startswith(".env.") and base not in ENV_TEMPLATE_NAMES):
+        return True
+    return p in FORBIDDEN_PATHS or any(p.startswith(pref) for pref in FORBIDDEN_PREFIXES)
 
 
 def run_git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -98,7 +108,7 @@ def main() -> int:
     errors: list[str] = []
 
     for f in changed:
-        if f in FORBIDDEN_PATHS or any(f.startswith(pref) for pref in FORBIDDEN_PREFIXES):
+        if is_forbidden(f):
             errors.append(f"Forbidden file modified/untracked: {f}")
 
     allowed: set[str] | None = None
